@@ -1,3 +1,57 @@
+import {
+  normalizeStorageLimits,
+  migrateStorageLimits,
+  STORAGE_LIMITS_SCHEMA_VERSION,
+  normalizeRecentHistory,
+  normalizeRecentBookmarks,
+  normalizeStoredNotes,
+  promoteHistoryKey,
+} from "./storageUtils.mjs";
+
+function safeGetStorageItem(key, fallback = null) {
+  try {
+    return typeof localStorage === "undefined"
+      ? fallback
+      : localStorage.getItem(key) ?? fallback;
+  } catch (error) {
+    console.warn(`Could not read saved setting ${key}.`, error);
+    return fallback;
+  }
+}
+
+function readStoredJson(key, fallback) {
+  const raw = safeGetStorageItem(key);
+  if (raw === null) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    console.warn(`Saved data ${key} is invalid and will be repaired.`, error);
+    return fallback;
+  }
+}
+
+function writeStoredJson(key, value) {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    console.warn(`Could not save ${key}.`, error);
+    return false;
+  }
+}
+
+function removeStoredItem(key) {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    localStorage.removeItem(key);
+    return true;
+  } catch (error) {
+    console.warn(`Could not remove saved data ${key}.`, error);
+    return false;
+  }
+}
+
 let readTime = 5;
 let bibleVerses = {};
 let isRunning = false;
@@ -47,7 +101,7 @@ let activeBibleDownloadJob = null;
 let bibleDownloadJobSequence = 0;
 const PLAYBACK_STATE_KEY = "bible_playback_state";
 const STATE_MEMORY_KEY = "bible_state_memory_enabled";
-let isStateMemoryEnabled = localStorage.getItem(STATE_MEMORY_KEY) === "true";
+let isStateMemoryEnabled = safeGetStorageItem(STATE_MEMORY_KEY) === "true";
 let restoreCurrentKeyOnNextLoop = false;
 
 function savePlaybackState() {
@@ -66,14 +120,33 @@ let currentElapsed = 0;
 let currentFinalDelay = 0;
 let playbackRecoveryAttempts = 0;
 
-let userNotes = JSON.parse(localStorage.getItem("bible_notes") || "{}");
-let bookmarks = JSON.parse(localStorage.getItem("bible_bookmarks") || "[]");
-let readingHistory = JSON.parse(localStorage.getItem("bible_history") || "[]");
-
-let storageLimits = JSON.parse(
-  localStorage.getItem("bible_storage_limits") ||
-    '{"bookmark":50, "note":50, "history":30}',
+const savedStorageLimitsVersion = readStoredJson(
+  "bible_storage_limits_version",
+  0,
 );
+let storageLimits = migrateStorageLimits(
+  readStoredJson("bible_storage_limits", null),
+  savedStorageLimitsVersion,
+);
+let userNotes = normalizeStoredNotes(
+  readStoredJson("bible_notes", {}),
+  storageLimits.note,
+);
+let bookmarks = normalizeRecentBookmarks(
+  readStoredJson("bible_bookmarks", []),
+  storageLimits.bookmark,
+);
+let readingHistory = normalizeRecentHistory(
+  readStoredJson("bible_history", []),
+  storageLimits.history,
+);
+
+// Repair legacy, oversized, duplicated, or malformed collections immediately.
+writeStoredJson("bible_storage_limits", storageLimits);
+writeStoredJson("bible_storage_limits_version", STORAGE_LIMITS_SCHEMA_VERSION);
+writeStoredJson("bible_notes", userNotes);
+writeStoredJson("bible_bookmarks", bookmarks);
+writeStoredJson("bible_history", readingHistory);
 
 const UI_LANGUAGE_KEY = "bible_ui_language";
 const BIBLE_FONT_MODE_KEY = "bible_font_mode";
@@ -233,6 +306,12 @@ const UI_TRANSLATIONS = {
     "설정 저장하기": "Save settings",
     "모든 저장 데이터 초기화": "Reset all saved data",
     "⚠️ 데이터 전체 초기화 (캐시 삭제)": "⚠️ Reset all data (clear cache)",
+    "⚠️ 보관함 데이터 초기화": "⚠️ Reset library data",
+    "저장 개수 제한이 적용되었고 초과 항목은 정리되었습니다.": "Library limits were applied; excess items were trimmed.",
+    "제한은 현재 실행 중 적용되었지만 브라우저 저장에 실패했습니다.": "Limits are active for this session, but browser storage failed.",
+    "북마크, 태그, 히스토리 및 보관함 제한 설정이 초기화되었습니다.": "Bookmarks, tags, history, and library limits were reset.",
+    "선택 항목 파일 다운로드를 시작했습니다.": "Started downloading the selected items.",
+    "파일 내보내기에 실패했습니다.": "Could not export the file.",
     "성경 책 목차로 돌아가기": "Back to Bible books",
     "성경 책 목록으로 돌아가기": "Back to the Bible book list",
     "장 목록으로 돌아가기": "Back to the chapter list",
@@ -414,6 +493,12 @@ const UI_TRANSLATIONS = {
     "설정 저장하기": "保存设置",
     "모든 저장 데이터 초기화": "重置所有保存数据",
     "⚠️ 데이터 전체 초기화 (캐시 삭제)": "⚠️ 重置所有数据（清除缓存）",
+    "⚠️ 보관함 데이터 초기화": "⚠️ 重置收藏库数据",
+    "저장 개수 제한이 적용되었고 초과 항목은 정리되었습니다.": "已应用收藏数量上限，并清理了超出部分。",
+    "제한은 현재 실행 중 적용되었지만 브라우저 저장에 실패했습니다.": "本次运行期间限制已生效，但浏览器保存失败。",
+    "북마크, 태그, 히스토리 및 보관함 제한 설정이 초기화되었습니다.": "书签、标签、历史记录和收藏库上限设置已重置。",
+    "선택 항목 파일 다운로드를 시작했습니다.": "已开始下载所选项目。",
+    "파일 내보내기에 실패했습니다.": "导出文件失败。",
     "성경 책 목차로 돌아가기": "返回圣经书卷列表",
     "해당 구절을 찾을 수 없습니다.": "找不到所选经文。",
     "복사할 현재 성경 본문이 없습니다.": "没有可复制的当前圣经内容。",
@@ -588,6 +673,12 @@ const UI_TRANSLATIONS = {
     "모든 저장 데이터 초기화": "保存データをすべてリセット",
     "⚠️ 데이터 전체 초기화 (캐시 삭제)":
       "⚠️ すべてのデータをリセット（キャッシュ削除）",
+    "⚠️ 보관함 데이터 초기화": "⚠️ ライブラリデータをリセット",
+    "저장 개수 제한이 적용되었고 초과 항목은 정리되었습니다.": "保存数の上限を適用し、超過分を整理しました。",
+    "제한은 현재 실행 중 적용되었지만 브라우저 저장에 실패했습니다.": "今回の実行中は上限が有効ですが、ブラウザーへの保存に失敗しました。",
+    "북마크, 태그, 히스토리 및 보관함 제한 설정이 초기화되었습니다.": "ブックマーク、タグ、履歴、ライブラリ上限設定をリセットしました。",
+    "선택 항목 파일 다운로드를 시작했습니다.": "選択した項目のダウンロードを開始しました。",
+    "파일 내보내기에 실패했습니다.": "ファイルをエクスポートできませんでした。",
     "성경 책 목차로 돌아가기": "聖書の書一覧に戻る",
     "해당 구절을 찾을 수 없습니다.": "該当する節が見つかりません。",
     "복사할 현재 성경 본문이 없습니다.":
@@ -3008,8 +3099,14 @@ function getBookAbbrByOrder(order) {
 }
 
 function getBookOrderByAbbr(abbr) {
-  const fullName = bibleBookMap[abbr] || abbr;
-  return bibleBookOrder[fullName] || 999;
+  const token = String(abbr || "");
+  const fullName = bibleBookMap[token] || token;
+  const localizedOrder = bibleBookOrder[fullName];
+  if (localizedOrder) return localizedOrder;
+
+  // Also accept USFM identifiers used by some imported or legacy Bible data.
+  const usfmIndex = OFFLINE_BIBLE_BOOK_CODES.indexOf(token.toUpperCase());
+  return usfmIndex >= 0 ? usfmIndex + 1 : 999;
 }
 
 function getBibleBookSelectionTooltip(bookName) {
@@ -3056,7 +3153,8 @@ function getBibleBookDisplayName(abbr) {
       return isTraditionalChinese ? names[1] || names[0] : names[0];
     }
   }
-  return bibleBookMap[abbr] || abbr;
+  const localizedAbbr = bibleBookMap[abbr] ? abbr : getBookAbbrByOrder(order);
+  return bibleBookMap[localizedAbbr] || abbr;
 }
 
 function getBibleApiLanguageCode(translation) {
@@ -5839,14 +5937,25 @@ const OFFLINE_BIBLE_BOOK_ALIASES = {
   "마":"MAT","막":"MRK","눅":"LUK","요":"JHN","행":"ACT","롬":"ROM","고전":"1CO","고후":"2CO","갈":"GAL","엡":"EPH","빌":"PHP","골":"COL","살전":"1TH","살후":"2TH","딤전":"1TI","딤후":"2TI","딛":"TIT","몬":"PHM","히":"HEB","약":"JAS","벧전":"1PE","벧후":"2PE","요일":"1JN","요이":"2JN","요삼":"3JN","유":"JUD","계":"REV"
 };
 function parseOfflineVerseKey(key) {
-  const match = String(key).trim().match(/^(.+?)\s*(\d{1,3})\s*[:.]\s*(\d{1,3})$/);
+  const match = String(key)
+    .trim()
+    .match(/^(.+?)\s*(\d{1,3})\s*[:.]\s*(\d{1,3})(?:-(\d{1,3}))?$/);
   if (!match) return null;
   const rawBook = match[1].trim().toUpperCase();
-  const book = OFFLINE_BIBLE_BOOK_CODES.includes(rawBook) ? rawBook : OFFLINE_BIBLE_BOOK_ALIASES[match[1].trim()];
+  const book = OFFLINE_BIBLE_BOOK_CODES.includes(rawBook)
+    ? rawBook
+    : OFFLINE_BIBLE_BOOK_ALIASES[match[1].trim()];
   const chapter = Number(match[2]);
   const verse = Number(match[3]);
-  if (!book || chapter < 1 || verse < 1) return null;
-  return { book, chapter, verse, order: OFFLINE_BIBLE_BOOK_CODES.indexOf(book) };
+  const verseEnd = Number(match[4] || match[3]);
+  if (!book || chapter < 1 || verse < 1 || verseEnd < verse) return null;
+  return {
+    book,
+    chapter,
+    verse,
+    verseEnd,
+    order: OFFLINE_BIBLE_BOOK_CODES.indexOf(book),
+  };
 }
 function inspectOfflineBibleObject(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -5920,7 +6029,9 @@ function requestOfflineBibleDeleteConfirmation(message) {
       if (event.key === "Escape") {
         event.preventDefault();
         finish(false);
+        return;
       }
+      trapDialogTabKey(modal, event);
     };
     accept.addEventListener("click", onAccept);
     cancel.addEventListener("click", onCancel);
@@ -7481,19 +7592,23 @@ function normalizeOfflineBibleData(rawData) {
   const normalized = {};
   for (const [rawKey, rawValue] of entries) {
     const key = String(rawKey || "").trim();
-    let match = key.match(/^(.+?)\s*(\d+):(\d+)$/u);
-    if (!match) match = key.match(/^([A-Za-z0-9]+)\.(\d+)\.(\d+)$/);
+    let match = key.match(/^(.+?)\s*(\d+):(\d+)(?:-(\d+))?$/u);
+    if (!match)
+      match = key.match(/^([A-Za-z0-9]+)\.(\d+)\.(\d+)(?:-(\d+))?$/);
     if (!match) continue;
-    const [, bookToken, chapterText, verseText] = match;
+    const [, bookToken, chapterText, verseText, verseEndText] = match;
     const bookAbbr = aliases.get(normalizeOfflineBookToken(bookToken));
     const chapter = Number(chapterText);
     const verse = Number(verseText);
+    const verseEnd = Number(verseEndText || verseText);
     if (
       !bookAbbr ||
       !Number.isInteger(chapter) ||
       chapter < 1 ||
       !Number.isInteger(verse) ||
-      verse < 1
+      verse < 1 ||
+      !Number.isInteger(verseEnd) ||
+      verseEnd < verse
     )
       continue;
     const verseTextValue =
@@ -7509,7 +7624,8 @@ function normalizeOfflineBibleData(rawData) {
             )
           : "";
     if (!verseTextValue.trim()) continue;
-    const canonicalKey = `${bookAbbr}${chapter}:${verse}`;
+    const verseRangeSuffix = verseEnd > verse ? `-${verseEnd}` : "";
+    const canonicalKey = `${bookAbbr}${chapter}:${verse}${verseRangeSuffix}`;
     if (!Object.prototype.hasOwnProperty.call(normalized, canonicalKey))
       normalized[canonicalKey] = verseTextValue.trim();
   }
@@ -8182,14 +8298,17 @@ async function restoreSavedBibleTranslation() {
 }
 
 function parseVerseKey(key) {
-  const match = key.match(/^([가-힣]+)(\d+):(\d+)$/);
-  if (!match) return { bookIdx: 999, chapter: 0, verse: 0 };
-  const [, bookAbbr, chapter, verse] = match;
-  const fullName = bibleBookMap[bookAbbr] || bookAbbr;
+  const match = String(key).match(
+    /^([가-힣]+|[A-Z0-9]{3})(\d{1,3}):(\d{1,3})(?:-(\d{1,3}))?$/,
+  );
+  if (!match)
+    return { bookIdx: 999, chapter: 0, verse: 0, verseEnd: 0 };
+  const [, bookToken, chapter, verse, verseEnd = verse] = match;
   return {
-    bookIdx: bibleBookOrder[fullName] || 999,
+    bookIdx: getBookOrderByAbbr(bookToken),
     chapter: parseInt(chapter, 10),
     verse: parseInt(verse, 10),
+    verseEnd: parseInt(verseEnd, 10),
   };
 }
 
@@ -8211,8 +8330,10 @@ function generateFormattedTextForKeys(keys) {
 
   sortedKeys.forEach((k) => {
     const parsed = parseVerseKey(k);
-    const bookAbbr = k.match(/^([가-힣]+)/)[1];
-    const fullName = bibleBookMap[bookAbbr] || bookAbbr;
+    const bookMatch = String(k).match(/^([가-힣]+|[A-Z0-9]{3})/);
+    const fullName = bookMatch
+      ? getBibleBookDisplayName(bookMatch[1])
+      : "";
 
     if (currentGroup.length === 0) {
       currentGroup.push({ key: k, ...parsed, fullName });
@@ -8221,7 +8342,7 @@ function generateFormattedTextForKeys(keys) {
       if (
         last.fullName === fullName &&
         last.chapter === parsed.chapter &&
-        last.verse + 1 === parsed.verse
+        last.verseEnd + 1 === parsed.verse
       ) {
         currentGroup.push({ key: k, ...parsed, fullName });
       } else {
@@ -8237,14 +8358,18 @@ function generateFormattedTextForKeys(keys) {
       if (group.length === 1) {
         const item = group[0];
         const text = bibleVerses[item.key] || "";
-        return `${text} (${item.fullName} ${item.chapter}:${item.verse})`;
+        const verseLabel =
+          item.verseEnd === item.verse
+            ? String(item.verse)
+            : `${item.verse}-${item.verseEnd}`;
+        return `${text} (${item.fullName} ${item.chapter}:${verseLabel})`;
       } else {
         const first = group[0];
         const last = group[group.length - 1];
         const texts = group
           .map((item) => bibleVerses[item.key] || "")
           .join(", ");
-        return `${texts} (${first.fullName} ${first.chapter}:${first.verse}-${last.verse})`;
+        return `${texts} (${first.fullName} ${first.chapter}:${first.verse}-${last.verseEnd})`;
       }
     })
     .join("\n\n");
@@ -8499,11 +8624,12 @@ window.addEventListener("orientationchange", fitLayoutText);
 
 function formatBibleReference(key) {
   if (!key) return "";
-  const match = key.match(/^([가-힣]+)(\d+:\d+)$/);
+  const match = String(key).match(
+    /^([가-힣]+|[A-Z0-9]{3})(\d{1,3}):(\d{1,3}(?:-\d{1,3})?)$/,
+  );
   if (!match) return key;
-  const [, bookAbbr, chapterVerse] = match;
-  const fullName = getBibleBookDisplayName(bookAbbr);
-  const [chapter, verse] = chapterVerse.split(":");
+  const [, bookToken, chapter, verse] = match;
+  const fullName = getBibleBookDisplayName(bookToken);
   const reference = `${fullName} ${chapter}:${verse}`;
   if (isOnlineBibleTranslationActive()) {
     const versionLabel =
@@ -8529,12 +8655,12 @@ function showToast(message) {
 }
 
 function addHistory(key) {
-  readingHistory = readingHistory.filter((k) => k !== key);
-  readingHistory.unshift(key);
-  const maxHistory = storageLimits.history || 30;
-  if (readingHistory.length > maxHistory)
-    readingHistory = readingHistory.slice(0, maxHistory);
-  localStorage.setItem("bible_history", JSON.stringify(readingHistory));
+  readingHistory = promoteHistoryKey(
+    readingHistory,
+    key,
+    storageLimits.history,
+  );
+  writeStoredJson("bible_history", readingHistory);
 }
 
 function displayVerseByKey(key, onImageChange) {
@@ -8602,12 +8728,50 @@ function getAdjacentVerseKey(key, direction) {
   return keys[idx];
 }
 
+function trapDialogTabKey(container, event) {
+  if (event.key !== "Tab") return;
+  const selector = [
+    "a[href]",
+    "area[href]",
+    "button:not([disabled])",
+    "input:not([disabled]):not([type=hidden])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])",
+  ].join(",");
+  const focusable = [...container.querySelectorAll(selector)].filter((element) => {
+    if (element.closest("[hidden], .hidden, [aria-hidden='true'], [inert]")) return false;
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  });
+  if (!focusable.length) {
+    event.preventDefault();
+    return;
+  }
+
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !container.contains(active))) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!event.shiftKey && (active === last || !container.contains(active))) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
+
+let bibleModalReturnFocus = null;
+
 function openModal(title, htmlContent) {
   const modalTitle = document.getElementById("modalTitle");
   const modalBody = document.getElementById("modalBody");
   const modal = document.getElementById("bibleModal");
+  const modalClose = document.getElementById("modalClose");
+  const wasClosed = Boolean(modal?.classList.contains("hidden"));
   const fontComparisonPanel = document.getElementById("fontComparisonPanel");
   const uiScaleSettingsPanel = document.getElementById("uiScaleSettingsPanel");
+  if (wasClosed) bibleModalReturnFocus = document.activeElement;
   if (fontComparisonPanel) fontComparisonPanel.hidden = true;
   if (uiScaleSettingsPanel) uiScaleSettingsPanel.hidden = true;
   if (modalTitle) modalTitle.textContent = title;
@@ -8615,20 +8779,50 @@ function openModal(title, htmlContent) {
     modalBody.hidden = false;
     modalBody.innerHTML = htmlContent;
   }
-  if (modal) modal.classList.remove("hidden");
+  if (modal) {
+    modal.classList.remove("hidden");
+    modal.setAttribute("aria-hidden", "false");
+    if (modal.dataset.keyboardSupportBound !== "true") {
+      modal.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeModal();
+          return;
+        }
+        trapDialogTabKey(modal, event);
+      });
+      modal.dataset.keyboardSupportBound = "true";
+    }
+  }
   localizeUITree(modal);
+  if (wasClosed || (modal && !modal.contains(document.activeElement))) {
+    modalClose?.focus({ preventScroll: true });
+  }
 }
 
 function closeModal() {
-  closeFontPreviewModal();
+  closeFontPreviewModal(false);
   const modal = document.getElementById("bibleModal");
   const fontComparisonPanel = document.getElementById("fontComparisonPanel");
   const uiScaleSettingsPanel = document.getElementById("uiScaleSettingsPanel");
   if (fontComparisonPanel) fontComparisonPanel.hidden = true;
   if (uiScaleSettingsPanel) uiScaleSettingsPanel.hidden = true;
-  if (modal) modal.classList.add("hidden");
+  if (modal) {
+    modal.classList.add("hidden");
+    modal.setAttribute("aria-hidden", "true");
+  }
   const tooltip = document.getElementById("storageTooltip");
   if (tooltip) tooltip.style.display = "none";
+  const returnFocus = bibleModalReturnFocus;
+  bibleModalReturnFocus = null;
+  if (
+    returnFocus?.isConnected &&
+    typeof returnFocus.focus === "function" &&
+    !returnFocus.closest?.("[hidden], .hidden, [aria-hidden='true'], [inert]")
+  ) {
+    returnFocus.focus({ preventScroll: true });
+  }
 }
 
 function buildSearchModalHtml() {
@@ -8696,11 +8890,13 @@ function buildChapterSelectHtml(abbr) {
     chapters = [
       ...new Set(
         keys.map((k) => {
-          const m = k.match(/^[가-힣]+(\d+):\d+$/);
-          return m ? parseInt(m[1]) : 1;
+          const m = String(k).match(
+            /^(?:[가-힣]+|[A-Z0-9]{3})(\d{1,3}):\d{1,3}(?:-\d{1,3})?$/,
+          );
+          return m ? parseInt(m[1], 10) : null;
         }),
       ),
-    ].sort((a, b) => a - b);
+    ].filter(Number.isInteger).sort((a, b) => a - b);
   }
 
   let html = `<div id="chapScrollContainer" style="max-height:360px; overflow-y:auto; padding-right:10px;">`;
@@ -8744,16 +8940,25 @@ function buildVerseSelectHtml(abbr, chapter, verseSource = bibleVerses) {
   );
   const verses = keys
     .map((key) => {
-      const match = key.match(/^[가-힣]+\d+:(\d+)$/);
-      return match ? parseInt(match[1], 10) : 1;
+      const match = String(key).match(
+        /^(?:[가-힣]+|[A-Z0-9]{3})\d{1,3}:(\d{1,3})(?:-(\d{1,3}))?$/,
+      );
+      if (!match) return null;
+      return {
+        key,
+        start: Number(match[1]),
+        end: Number(match[2] || match[1]),
+      };
     })
-    .sort((a, b) => a - b);
+    .filter((item) => item && Number.isInteger(item.start) && Number.isInteger(item.end) && item.end >= item.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
 
   let html = `<div id="verseScrollContainer" style="max-height:360px; overflow-y:auto; padding-right:10px;">`;
   html += `<button id="backToChapters" style="background:transparent; color:#4a90e2; border:none; cursor:pointer; font-size:13px; margin-bottom:10px; border-radius:8px; padding:4px 8px;" data-tip="장 목록으로 돌아가기">◀ 장 목록으로 돌아가기</button>`;
   html += `<h4 style="color:#ffd700; margin-bottom:10px; text-align:center;">${escapeBibleHtml(fullName)} ${escapeBibleHtml(chapter)}장 절 선택</h4><div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:8px;">`;
-  verses.forEach((verse) => {
-    html += `<button class="verse-select-btn" data-key="${escapeBibleHtml(abbr)}${escapeBibleHtml(chapter)}:${verse}" style="padding:10px; border-radius:12px; color:#fff; font-size:14px; cursor:pointer;" data-tip="${escapeBibleHtml(fullName)} ${escapeBibleHtml(chapter)}장 ${verse}절 선택">${verse}절</button>`;
+  verses.forEach(({ key, start, end }) => {
+    const verseLabel = start === end ? String(start) : `${start}-${end}`;
+    html += `<button class="verse-select-btn" data-key="${escapeBibleHtml(key)}" style="padding:10px; border-radius:12px; color:#fff; font-size:14px; cursor:pointer;" data-tip="${escapeBibleHtml(fullName)} ${escapeBibleHtml(chapter)}장 ${verseLabel}절 선택">${verseLabel}절</button>`;
   });
   html += "</div></div>";
   return { fullName, html };
@@ -9233,10 +9438,14 @@ function openSettingsModal() {
     { passive: true },
   );
 
-  document.getElementById("copyEmailLink")?.addEventListener("click", () => {
-    navigator.clipboard.writeText("voidbox473929@gmail.com").then(() => {
+  document.getElementById("copyEmailLink")?.addEventListener("click", async () => {
+    try {
+      await writeTextToClipboard("voidbox473929@gmail.com");
       showToast("이메일 주소가 클립보드에 복사되었습니다.");
-    });
+    } catch (error) {
+      console.warn("Could not copy the support email address.", error);
+      showToast("클립보드 복사에 실패했습니다.");
+    }
   });
   document
     .getElementById("copyBibleApiListButton")
@@ -9263,7 +9472,7 @@ function openSettingsModal() {
         "API.Bible and Bible Brain / FCBH are not used by this project.",
       ].join("\n");
       try {
-        await navigator.clipboard.writeText(endpoints);
+        await writeTextToClipboard(endpoints);
         showToast(translateUIString("Bible API endpoints copied."));
       } catch (error) {
         console.warn("Could not copy Bible API list.", error);
@@ -9497,14 +9706,17 @@ function openFontPreviewModal() {
     ?.focus({ preventScroll: true });
 }
 
-function closeFontPreviewModal() {
+function closeFontPreviewModal(restoreFocus = true) {
   const preview = document.getElementById("fontPreviewModal");
   if (!preview) return;
   preview.hidden = true;
   preview.setAttribute("aria-hidden", "true");
-  document
-    .getElementById("openFontPreviewButton")
-    ?.focus({ preventScroll: true });
+  const parentModal = document.getElementById("bibleModal");
+  if (restoreFocus && parentModal && !parentModal.classList.contains("hidden")) {
+    document
+      .getElementById("openFontPreviewButton")
+      ?.focus({ preventScroll: true });
+  }
 }
 
 function applyTextVisualEffects() {
@@ -9989,6 +10201,9 @@ function initUIControls(onImageChange) {
   fontPreviewModal?.addEventListener("click", (event) => {
     if (event.target === fontPreviewModal) closeFontPreviewModal();
   });
+  fontPreviewModal?.addEventListener("keydown", (event) => {
+    trapDialogTabKey(fontPreviewModal, event);
+  });
   fontPreviewModal?.querySelectorAll("[data-font-choice]").forEach((option) => {
     option.addEventListener("click", () => {
       const selectedMode = option.getAttribute("data-font-choice");
@@ -10449,22 +10664,20 @@ function initUIControls(onImageChange) {
     openOfflineBibleSourceSelector();
   });
 
-  btnCopyCurrent?.addEventListener("click", () => {
+  btnCopyCurrent?.addEventListener("click", async () => {
     if (!currentKey || !bibleVerses[currentKey]) {
       showToast("복사할 현재 성경 본문이 없습니다.");
       return;
     }
     const text = bibleVerses[currentKey];
     const ref = formatBibleReference(currentKey);
-    const copyString = `${text} (${ref})`;
-    navigator.clipboard
-      .writeText(copyString)
-      .then(() => {
-        showToast(`[${ref}] 본문이 클립보드에 복사되었습니다.`);
-      })
-      .catch(() => {
-        showToast("클립보드 복사에 실패했습니다.");
-      });
+    try {
+      await writeTextToClipboard(`${text} (${ref})`);
+      showToast(`[${ref}] 본문이 클립보드에 복사되었습니다.`);
+    } catch (error) {
+      console.warn("Could not copy the current Bible verse.", error);
+      showToast("클립보드 복사에 실패했습니다.");
+    }
   });
 
   btnBookmark?.addEventListener("click", () => {
@@ -10474,7 +10687,7 @@ function initUIControls(onImageChange) {
         const maxBookmark = storageLimits.bookmark || 50;
         if (bookmarks.length > maxBookmark)
           bookmarks = bookmarks.slice(bookmarks.length - maxBookmark);
-        localStorage.setItem("bible_bookmarks", JSON.stringify(bookmarks));
+        writeStoredJson("bible_bookmarks", bookmarks);
         showToast(
           `[${formatBibleReference(currentKey)}] 북마크에 추가되었습니다.`,
         );
@@ -10498,8 +10711,8 @@ function initUIControls(onImageChange) {
       "✨ 이모지 태그 선택",
       `
         <div style="text-align:center; margin-bottom:12px; background:rgba(255,255,255,0.06); padding:10px; border-radius:12px; border:1px solid rgba(255,255,255,0.15); backdrop-filter:blur(10px);">
-            <p style="color:#ffd700; font-weight:bold; font-size:14px; margin-bottom:4px;">${formatBibleReference(currentKey)}</p>
-            <p style="color:rgba(255,255,255,0.85); font-size:12px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">"${verseTextSnippet}"</p>
+            <p style="color:#ffd700; font-weight:bold; font-size:14px; margin-bottom:4px;">${escapeBibleHtml(formatBibleReference(currentKey))}</p>
+            <p style="color:rgba(255,255,255,0.85); font-size:12px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">"${escapeBibleHtml(verseTextSnippet)}"</p>
         </div>
         <p style="margin-bottom:6px; color:rgba(255,255,255,0.6); font-size:12px; text-align:center;">이 구절에 어울리는 묵상 태그를 선택하세요.</p>
         ${emojiGrid}
@@ -10509,11 +10722,11 @@ function initUIControls(onImageChange) {
     document.querySelectorAll(".emoji-select-btn").forEach((el) => {
       el.addEventListener("click", (e) => {
         const emoji = e.currentTarget.getAttribute("data-emoji");
+        // Moving an updated key to the end keeps insertion order as note recency.
+        delete userNotes[currentKey];
         userNotes[currentKey] = emoji;
-        const maxNote = storageLimits.note || 50;
-        const noteKeysArr = Object.keys(userNotes);
-        if (noteKeysArr.length > maxNote) delete userNotes[noteKeysArr[0]];
-        localStorage.setItem("bible_notes", JSON.stringify(userNotes));
+        userNotes = normalizeStoredNotes(userNotes, storageLimits.note);
+        writeStoredJson("bible_notes", userNotes);
         showToast(
           `태그 [${emoji} ${emojiTagMap[emoji] || "태그"}]가 저장되었습니다.`,
         );
@@ -10540,31 +10753,76 @@ function exportCategoryToTempFile(categoryName, keys) {
   const blob = new Blob([formattedContent], {
     type: "text/plain;charset=utf-8",
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `temp_bible_${categoryName}_${Date.now()}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  showToast(`%temp% 임시 저장소에 [${categoryName}] 파일이 저장되었습니다.`);
+  let url = "";
+  try {
+    url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `temp_bible_${categoryName}_${Date.now()}.txt`;
+    a.hidden = true;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // Immediate revocation can race the browser's download hand-off.
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast("선택 항목 파일 다운로드를 시작했습니다.");
+  } catch (error) {
+    if (url) URL.revokeObjectURL(url);
+    console.error("Could not export the selected Bible entries.", error);
+    showToast("파일 내보내기에 실패했습니다.");
+  }
 }
 
-function copyCategoryToClipboard(keys) {
+async function writeTextToClipboard(value) {
+  const content = String(value ?? "");
+  let clipboardApiError = null;
+
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(content);
+      return;
+    }
+  } catch (error) {
+    clipboardApiError = error;
+  }
+
+  // Local-file and wallpaper hosts may not expose the Clipboard API.
+  const textarea = document.createElement("textarea");
+  textarea.value = content;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+
+  let copied = false;
+  let fallbackError = null;
+  try {
+    copied = document.execCommand?.("copy") === true;
+  } catch (error) {
+    fallbackError = error;
+  } finally {
+    textarea.remove();
+  }
+
+  if (!copied) {
+    throw fallbackError || clipboardApiError || new Error("Clipboard copy was rejected.");
+  }
+}
+
+async function copyCategoryToClipboard(keys) {
   if (!keys || keys.length === 0) {
     showToast("복사할 항목이 없습니다.");
     return;
   }
-  const formattedContent = generateFormattedTextForKeys(keys);
-  navigator.clipboard
-    .writeText(formattedContent)
-    .then(() => {
-      showToast("정렬 및 그룹화된 내용이 클립보드에 복사되었습니다.");
-    })
-    .catch(() => {
-      showToast("클립보드 복사에 실패했습니다.");
-    });
+
+  try {
+    await writeTextToClipboard(generateFormattedTextForKeys(keys));
+    showToast("정렬 및 그룹화된 내용이 클립보드에 복사되었습니다.");
+  } catch (error) {
+    console.warn("Could not copy the selected Bible entries.", error);
+    showToast("클립보드 복사에 실패했습니다.");
+  }
 }
 
 function buildStorageListHtml() {
@@ -10573,7 +10831,10 @@ function buildStorageListHtml() {
     (k) => userNotes[k].trim() !== "",
   );
   const sortedNoteKeys = sortVerseKeys(rawNoteKeys);
-  const sortedHistory = sortVerseKeys(readingHistory);
+  const recentHistory = normalizeRecentHistory(
+    readingHistory,
+    storageLimits.history,
+  );
 
   let html = `<div id="storageScrollContainer" style="max-height:360px; overflow-y:auto; padding-right:10px;">`;
   html += `<div style="background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.15); padding:10px; border-radius:14px; margin-bottom:14px; display:flex; justify-content:space-around; text-align:center; backdrop-filter:blur(10px);">
@@ -10591,10 +10852,12 @@ function buildStorageListHtml() {
       '<p style="color:rgba(255,255,255,0.5); font-size:13px; margin-bottom:12px;">저장된 북마크가 없습니다.</p>';
   } else {
     sortedBookmarks.forEach((k) => {
+      const safeKey = escapeBibleHtml(k);
+      const safeReference = escapeBibleHtml(formatBibleReference(k));
       html += `<div class="storage-row-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; padding:6px 10px;">
-                <input type="checkbox" class="cat-chk-bookmark" value="${k}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
-                <span class="storage-item" data-key="${k}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${formatBibleReference(k)}</span>
-                <button class="del-bookmark-btn" data-key="${k}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="북마크 삭제">✕</button>
+                <input type="checkbox" class="cat-chk-bookmark" value="${safeKey}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
+                <span class="storage-item" data-key="${safeKey}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${safeReference}</span>
+                <button class="del-bookmark-btn" data-key="${safeKey}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="북마크 삭제">✕</button>
             </div>`;
     });
   }
@@ -10612,11 +10875,13 @@ function buildStorageListHtml() {
       const tagText = emojiTagMap[emojiStr]
         ? `${emojiStr} ${emojiTagMap[emojiStr]}`
         : `${emojiStr} 묵상 태그`;
+      const safeKey = escapeBibleHtml(k);
+      const safeReference = escapeBibleHtml(formatBibleReference(k));
       html += `<div class="storage-row-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; padding:6px 10px;">
-                <input type="checkbox" class="cat-chk-note" value="${k}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
-                <span class="storage-item" data-key="${k}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${formatBibleReference(k)}</span>
-                <span style="font-size:16px; margin:0 8px; cursor:default;" data-tip="${tagText}">${emojiStr}</span>
-                <button class="del-note-btn" data-key="${k}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="태그 삭제">✕</button>
+                <input type="checkbox" class="cat-chk-note" value="${safeKey}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
+                <span class="storage-item" data-key="${safeKey}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${safeReference}</span>
+                <span style="font-size:16px; margin:0 8px; cursor:default;" data-tip="${escapeBibleHtml(tagText)}">${escapeBibleHtml(emojiStr)}</span>
+                <button class="del-note-btn" data-key="${safeKey}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="태그 삭제">✕</button>
             </div>`;
     });
   }
@@ -10626,19 +10891,21 @@ function buildStorageListHtml() {
         <div style="display:flex; gap:4px;">
             <button class="export-cat-btn" data-cat="history" style="padding:2px 6px; font-size:11px; border-radius:6px; cursor:pointer;" data-tip="선택 항목 내보내기"> 공유(📤)</button>
             <button class="copy-cat-btn" data-cat="history" style="padding:2px 6px; font-size:11px; border-radius:6px; cursor:pointer;" data-tip="선택 항목 복사"> 복사(📋)</button>
-            ${sortedHistory.length > 0 ? '<button id="clearHistoryBtn" style="background:rgba(255,85,85,0.2); color:#ff5555; border:1px solid #ff5555; border-radius:6px; font-size:11px; padding:3px 8px; cursor:pointer;" data-tip="전체 삭제">전체 삭제</button>' : ""}
+            ${recentHistory.length > 0 ? '<button id="clearHistoryBtn" style="background:rgba(255,85,85,0.2); color:#ff5555; border:1px solid #ff5555; border-radius:6px; font-size:11px; padding:3px 8px; cursor:pointer;" data-tip="전체 삭제">전체 삭제</button>' : ""}
         </div>
     </div>`;
 
-  if (sortedHistory.length === 0) {
+  if (recentHistory.length === 0) {
     html +=
       '<p style="color:rgba(255,255,255,0.5); font-size:13px;">히스토리가 없습니다.</p>';
   } else {
-    sortedHistory.forEach((k) => {
+    recentHistory.forEach((k) => {
+      const safeKey = escapeBibleHtml(k);
+      const safeReference = escapeBibleHtml(formatBibleReference(k));
       html += `<div class="storage-row-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; padding:6px 10px;">
-                <input type="checkbox" class="cat-chk-history" value="${k}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
-                <span class="storage-item" data-key="${k}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${formatBibleReference(k)}</span>
-                <button class="del-history-item-btn" data-key="${k}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="삭제">✕</button>
+                <input type="checkbox" class="cat-chk-history" value="${safeKey}" style="margin-right:8px; cursor:pointer;" data-tip="항목 선택">
+                <span class="storage-item" data-key="${safeKey}" style="font-size:13px; cursor:pointer; color:#fff; flex-grow:1;">📌 ${safeReference}</span>
+                <button class="del-history-item-btn" data-key="${safeKey}" style="background:transparent; color:#ff5555; border:none; cursor:pointer; padding:2px 6px; border-radius:6px;" data-tip="삭제">✕</button>
             </div>`;
     });
   }
@@ -10654,7 +10921,7 @@ function buildStorageListHtml() {
     </div>`;
 
   html += `<div style="margin-top:20px; padding-top:14px; border-top:1px dashed rgba(255,85,85,0.3); text-align:center;">
-        <button id="resetAllDataBtn" style="background:rgba(255,85,85,0.15); color:#ff5555; border:1px solid #ff5555; border-radius:10px; font-size:12px; padding:10px 18px; cursor:pointer; backdrop-filter:blur(10px);" data-tip="모든 저장 데이터 초기화">⚠️ 데이터 전체 초기화 (캐시 삭제)</button>
+        <button id="resetAllDataBtn" style="background:rgba(255,85,85,0.15); color:#ff5555; border:1px solid #ff5555; border-radius:10px; font-size:12px; padding:10px 18px; cursor:pointer; backdrop-filter:blur(10px);" data-tip="보관함 데이터 초기화">⚠️ 보관함 데이터 초기화</button>
     </div></div>`;
 
   return html;
@@ -10714,34 +10981,24 @@ function renderStorageList(onImageChange) {
       ).map((cb) => cb.value);
 
       let liveKeys = [];
-      try {
-        if (cat === "bookmark") {
-          liveKeys = JSON.parse(
-            localStorage.getItem("bible_bookmarks") || "[]",
-          );
-          bookmarks = Array.isArray(liveKeys) ? liveKeys : [];
-        } else if (cat === "note") {
-          const liveNotes = JSON.parse(
-            localStorage.getItem("bible_notes") || "{}",
-          );
-          userNotes =
-            liveNotes &&
-            typeof liveNotes === "object" &&
-            !Array.isArray(liveNotes)
-              ? liveNotes
-              : {};
-          liveKeys = Object.keys(userNotes).filter(
-            (key) =>
-              typeof userNotes[key] === "string" &&
-              userNotes[key].trim() !== "",
-          );
-        } else if (cat === "history") {
-          liveKeys = JSON.parse(localStorage.getItem("bible_history") || "[]");
-          readingHistory = Array.isArray(liveKeys) ? liveKeys : [];
-        }
-      } catch (error) {
-        console.warn("Could not read the library copy data.", error);
-        liveKeys = [];
+      if (cat === "bookmark") {
+        bookmarks = normalizeRecentBookmarks(
+          readStoredJson("bible_bookmarks", bookmarks),
+          storageLimits.bookmark,
+        );
+        liveKeys = bookmarks;
+      } else if (cat === "note") {
+        userNotes = normalizeStoredNotes(
+          readStoredJson("bible_notes", userNotes),
+          storageLimits.note,
+        );
+        liveKeys = Object.keys(userNotes);
+      } else if (cat === "history") {
+        readingHistory = normalizeRecentHistory(
+          readStoredJson("bible_history", readingHistory),
+          storageLimits.history,
+        );
+        liveKeys = readingHistory;
       }
       const validKeys = new Set(liveKeys);
       const keys = selectedKeys.filter(
@@ -10763,7 +11020,7 @@ function renderStorageList(onImageChange) {
     el.addEventListener("mouseenter", (e) => {
       const key = e.currentTarget.getAttribute("data-key");
       if (bibleVerses[key]) {
-        tooltip.innerHTML = `<span style="color:#b8860b; font-weight:bold; display:block; margin-bottom:3px;">[${formatBibleReference(key)}]</span>"${bibleVerses[key]}"`;
+        tooltip.innerHTML = `<span style="color:#b8860b; font-weight:bold; display:block; margin-bottom:3px;">[${escapeBibleHtml(formatBibleReference(key))}]</span>"${escapeBibleHtml(bibleVerses[key])}"`;
         tooltip.style.display = "block";
       }
     });
@@ -10803,7 +11060,7 @@ function renderStorageList(onImageChange) {
       bookmarks = bookmarks.filter(
         (b) => b !== e.currentTarget.getAttribute("data-key"),
       );
-      localStorage.setItem("bible_bookmarks", JSON.stringify(bookmarks));
+      writeStoredJson("bible_bookmarks", bookmarks);
       renderStorageList(onImageChange);
     });
   });
@@ -10811,7 +11068,7 @@ function renderStorageList(onImageChange) {
   document.querySelectorAll(".del-note-btn").forEach((el) => {
     el.addEventListener("click", (e) => {
       delete userNotes[e.currentTarget.getAttribute("data-key")];
-      localStorage.setItem("bible_notes", JSON.stringify(userNotes));
+      writeStoredJson("bible_notes", userNotes);
       renderStorageList(onImageChange);
     });
   });
@@ -10821,26 +11078,42 @@ function renderStorageList(onImageChange) {
       readingHistory = readingHistory.filter(
         (h) => h !== e.currentTarget.getAttribute("data-key"),
       );
-      localStorage.setItem("bible_history", JSON.stringify(readingHistory));
+      writeStoredJson("bible_history", readingHistory);
       renderStorageList(onImageChange);
     });
   });
 
   document.getElementById("clearHistoryBtn")?.addEventListener("click", () => {
     readingHistory = [];
-    localStorage.removeItem("bible_history");
+    removeStoredItem("bible_history");
     renderStorageList(onImageChange);
     showToast("히스토리가 모두 삭제되었습니다.");
   });
 
   document.getElementById("saveLimitsBtn")?.addEventListener("click", () => {
-    storageLimits = {
-      bookmark: parseInt(document.getElementById("limitBookmark").value) || 50,
-      note: parseInt(document.getElementById("limitNote").value) || 50,
-      history: parseInt(document.getElementById("limitHistory").value) || 30,
-    };
-    localStorage.setItem("bible_storage_limits", JSON.stringify(storageLimits));
-    showToast("저장 개수 제한이 설정되었습니다.");
+    storageLimits = normalizeStorageLimits({
+      bookmark: document.getElementById("limitBookmark")?.value,
+      note: document.getElementById("limitNote")?.value,
+      history: document.getElementById("limitHistory")?.value,
+    });
+
+    // Apply changed limits to data already stored, not only future additions.
+    bookmarks = normalizeRecentBookmarks(bookmarks, storageLimits.bookmark);
+    userNotes = normalizeStoredNotes(userNotes, storageLimits.note);
+    readingHistory = normalizeRecentHistory(readingHistory, storageLimits.history);
+
+    const saved = [
+      writeStoredJson("bible_storage_limits", storageLimits),
+      writeStoredJson("bible_storage_limits_version", STORAGE_LIMITS_SCHEMA_VERSION),
+      writeStoredJson("bible_bookmarks", bookmarks),
+      writeStoredJson("bible_notes", userNotes),
+      writeStoredJson("bible_history", readingHistory),
+    ].every(Boolean);
+    showToast(
+      saved
+        ? "저장 개수 제한이 적용되었고 초과 항목은 정리되었습니다."
+        : "제한은 현재 실행 중 적용되었지만 브라우저 저장에 실패했습니다.",
+    );
     renderStorageList(onImageChange);
   });
 
@@ -10857,21 +11130,22 @@ function renderStorageList(onImageChange) {
         if (resetStep === 1) {
           resetStep = 0;
           btn.textContent = translateUIString(
-            "⚠️ 데이터 전체 초기화 (캐시 삭제)",
+            "⚠️ 보관함 데이터 초기화",
           );
           btn.style.background = "rgba(255,85,85,0.15)";
         }
       }, 4000);
     } else {
-      localStorage.removeItem("bible_bookmarks");
-      localStorage.removeItem("bible_notes");
-      localStorage.removeItem("bible_history");
-      localStorage.removeItem("bible_storage_limits");
+      removeStoredItem("bible_bookmarks");
+      removeStoredItem("bible_notes");
+      removeStoredItem("bible_history");
+      removeStoredItem("bible_storage_limits");
       bookmarks = [];
       userNotes = {};
       readingHistory = [];
-      storageLimits = { bookmark: 50, note: 50, history: 30 };
-      showToast("모든 저장 데이터와 캐시가 초기화되었습니다.");
+      storageLimits = normalizeStorageLimits(null);
+      resetStep = 0;
+      showToast("북마크, 태그, 히스토리 및 보관함 제한 설정이 초기화되었습니다.");
       renderStorageList(onImageChange);
     }
   });
