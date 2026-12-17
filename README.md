@@ -5,14 +5,6 @@
   <img src="3825407599/preview.jpg" alt="Preview" width="1024">
 </p>
 
-<p align="center">
-  <img src="img/Wallpaper_Engine.png" alt="Wallpaper Engine" width="1379">
-</p>
-
-<p align="center">
-  <img src="img/Lively_Wallpaper.png" alt="Lively Wallpaper" width="1143">
-</p>
-
 An interactive Bible verse live wallpaper with configurable backgrounds and support for browsing Bible passages. The browser-based viewer is designed for desktop wallpaper environments, with features for built-in and downloadable Bible translations where supported by the installed package.
 
 This project focuses on the wallpaper viewer, its interface, and the integration needed to browse and display Bible content. The project maintainer does **not** claim ownership of the Bible translations, editions, or texts displayed by the wallpaper.
@@ -103,6 +95,11 @@ Internet access is required to retrieve new Spotlight images and metadata. Brows
 ## Installation and Setup
 
 ### A. Wallpaper Engine (Steam) — Primary Installation
+
+<p align="center">
+  <img src="img/Wallpaper_Engine.png" alt="Wallpaper Engine" width="1379">
+</p>
+
 https://steamcommunity.com/sharedfiles/filedetails/?id=3825407599
 
 1. Install and launch **Wallpaper Engine** from Steam.
@@ -115,6 +112,10 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3825407599
 For normal use of the Wallpaper Engine version, a separate Python installation, standalone local server, manual PowerShell/BAT execution, or Windows startup task is not intended to be necessary. If a specific release's instructions explicitly require an additional step, review that release's files and documentation before proceeding.
 
 ### B. Lively Wallpaper — Separate Package or Compatibility Path
+
+<p align="center">
+  <img src="img/Lively_Wallpaper.png" alt="Lively Wallpaper" width="1143">
+</p>
 
 A separate package may be provided for Lively Wallpaper. Compatibility and installation steps can differ from the Wallpaper Engine release.
 
