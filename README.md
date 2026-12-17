@@ -1,6 +1,14 @@
 # Spotlight Bible Verse Wallpaper
 ### Bible Wallpaper Browser for Wallpaper Engine and Lively Wallpaper
 
+<p align="center">
+  <img src="img/Wallpaper_Engine.png" alt="Wallpaper Engine" width="1582">
+</p>
+
+<p align="center">
+  <img src="img/Lively_Wallpaper.png" alt="Lively Wallpaper" width="1582">
+</p>
+
 An interactive Bible verse live wallpaper with configurable backgrounds and support for browsing Bible passages. The browser-based viewer is designed for desktop wallpaper environments, with features for built-in and downloadable Bible translations where supported by the installed package.
 
 This project focuses on the wallpaper viewer, its interface, and the integration needed to browse and display Bible content. The project maintainer does **not** claim ownership of the Bible translations, editions, or texts displayed by the wallpaper.
