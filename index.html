@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="style/content.css" />
     <link rel="stylesheet" href="style/control.css" />
     <link rel="stylesheet" href="style/modal.css" />
+    <link rel="stylesheet" href="style/scroll-controls.css" />
   </head>
   <body translate="no">
     <div id="bgImageLayer" aria-hidden="true">
@@ -66,9 +67,9 @@
         <p class="ui-language-note">Automatically match the interface language to your system language.</p>
       </div>
     </nav>
-    <div id="bibleModal" class="bible-modal hidden" aria-hidden="true">
+    <div id="bibleModal" class="bible-modal hidden" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-content">
-        <span id="modalClose" class="modal-close" aria-label="Close">&times;</span>
+        <button type="button" id="modalClose" class="modal-close" aria-label="설정 창 닫기" title="닫기">&times;</button>
         <h3 id="modalTitle">Bible menu</h3>
         <section id="fontComparisonPanel" class="font-comparison-panel" hidden aria-label="본문 글꼴 설정">
           <div class="font-comparison-heading">✍️ 본문 글꼴</div>
@@ -234,5 +235,6 @@
       </section>
     </div>
     <script type="module" src="scripts/main.mjs"></script>
+    <script type="module" src="scripts/scrollControls.mjs"></script>
   </body>
 </html>
