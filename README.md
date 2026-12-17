@@ -2,11 +2,15 @@
 ### Bible Wallpaper Browser for Wallpaper Engine and Lively Wallpaper
 
 <p align="center">
-  <img src="img/Wallpaper_Engine.png" alt="Wallpaper Engine" width="1582">
+  <img src="3825407599/preview.jpg" alt="Preview" width="1024">
 </p>
 
 <p align="center">
-  <img src="img/Lively_Wallpaper.png" alt="Lively Wallpaper" width="1582">
+  <img src="img/Wallpaper_Engine.png" alt="Wallpaper Engine" width="1379">
+</p>
+
+<p align="center">
+  <img src="img/Lively_Wallpaper.png" alt="Lively Wallpaper" width="1143">
 </p>
 
 An interactive Bible verse live wallpaper with configurable backgrounds and support for browsing Bible passages. The browser-based viewer is designed for desktop wallpaper environments, with features for built-in and downloadable Bible translations where supported by the installed package.
