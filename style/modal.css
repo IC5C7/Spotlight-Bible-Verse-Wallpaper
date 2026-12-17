@@ -1295,6 +1295,10 @@ html.font-choice-noto-serif-cjk { --bible-display-font: "Noto Serif CJK KR", "No
 .offline-bible-confirm-dialog {
   box-sizing: border-box;
   width: min(460px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 24px;
   color: #fff;
   background: rgba(20, 20, 30, 0.42);
