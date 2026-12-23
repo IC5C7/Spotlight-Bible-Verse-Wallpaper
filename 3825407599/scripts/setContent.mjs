@@ -10892,8 +10892,8 @@ function initUIControls(onImageChange) {
       await writeTextToClipboard(`${text} (${ref})`);
       showToast(`[${ref}] 본문이 클립보드에 복사되었습니다.`);
     } catch (error) {
-      console.warn("Could not copy the current Bible verse.", error);
-      showToast("클립보드 복사에 실패했습니다.");
+      console.warn("Could not copy the current Bible verse; showing the in-wallpaper copy panel.", error);
+      showManualCopyDialog(`${text} (${ref})`);
     }
   });
 
@@ -10961,70 +10961,225 @@ function initUIControls(onImageChange) {
   });
 }
 
-function exportCategoryToTempFile(categoryName, keys) {
+async function exportCategoryToTempFile(categoryName, keys) {
   if (!keys || keys.length === 0) {
     showToast("내보낼 항목이 없습니다.");
     return;
   }
+
   const formattedContent = generateFormattedTextForKeys(keys);
+  const fileName = `temp_bible_${categoryName}_${Date.now()}.txt`;
   const blob = new Blob([formattedContent], {
     type: "text/plain;charset=utf-8",
   });
+
+  // Use the native share sheet when the wallpaper host exposes Web Share.
+  // Call share immediately from the click handler to preserve user activation.
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      const file = new File([blob], fileName, { type: "text/plain" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "성경 저장 항목" });
+        showToast("선택 항목을 공유했습니다.");
+        return;
+      }
+    } catch (error) {
+      // Abort means the user intentionally closed the share sheet.
+      if (error && error.name === "AbortError") return;
+      console.warn("Native sharing is unavailable; trying file export.", error);
+    }
+  }
+
   let url = "";
   try {
     url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `temp_bible_${categoryName}_${Date.now()}.txt`;
-    a.hidden = true;
+    a.download = fileName;
+    a.style.display = "none";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    // Immediate revocation can race the browser's download hand-off.
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast("선택 항목 파일 다운로드를 시작했습니다.");
+    // WebView2 may process the download after the click handler returns.
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    showToast("선택 항목 파일 내보내기를 요청했습니다.");
   } catch (error) {
     if (url) URL.revokeObjectURL(url);
     console.error("Could not export the selected Bible entries.", error);
-    showToast("파일 내보내기에 실패했습니다.");
+    try {
+      await writeTextToClipboard(formattedContent);
+      showToast("파일 저장이 제한되어 내용 전체를 클립보드에 복사했습니다.");
+    } catch (copyError) {
+      console.error("Could not copy the export fallback.", copyError);
+      showToast("공유 및 파일 내보내기에 실패했습니다.");
+    }
   }
 }
 
 async function writeTextToClipboard(value) {
   const content = String(value ?? "");
-  let clipboardApiError = null;
+  if (!content) throw new Error("There is no text to copy.");
 
+  // Re-focus the wallpaper WebView while the click's user activation is
+  // still available. This can help Lively/WebView2 builds that require the
+  // interactive wallpaper to own focus before clipboard access is granted.
   try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(content);
-      return;
-    }
-  } catch (error) {
-    clipboardApiError = error;
+    window.focus();
+    document.body?.focus?.({ preventScroll: true });
+  } catch (focusError) {
+    console.debug("Wallpaper focus request was not accepted by the host.", focusError);
   }
 
-  // Local-file and wallpaper hosts may not expose the Clipboard API.
+  // Start the Clipboard API request immediately while the click still has
+  // user activation. Some WebView2 builds expose the API but deny it later.
+  let clipboardPromise = null;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      clipboardPromise = navigator.clipboard.writeText(content);
+    }
+  } catch (error) {
+    clipboardPromise = Promise.reject(error);
+  }
+
+  // Legacy WebView fallback. Keep the textarea in the viewport: off-screen
+  // or display:none elements are not reliably copyable in embedded browsers.
   const textarea = document.createElement("textarea");
   textarea.value = content;
   textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
+  textarea.setAttribute("aria-hidden", "true");
+  textarea.style.cssText = [
+    "position:fixed", "left:1px", "top:1px", "width:2px", "height:2px",
+    "padding:0", "margin:0", "border:0", "outline:0", "boxShadow:none",
+    "background:transparent", "color:transparent", "opacity:0.01",
+    "fontSize:16px", "zIndex:2147483647"
+  ].join(";");
   document.body.appendChild(textarea);
-  textarea.select();
 
-  let copied = false;
-  let fallbackError = null;
+  let legacyCopied = false;
+  let legacyError = null;
   try {
-    copied = document.execCommand?.("copy") === true;
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    legacyCopied = document.execCommand("copy") === true;
   } catch (error) {
-    fallbackError = error;
+    legacyError = error;
   } finally {
     textarea.remove();
   }
 
-  if (!copied) {
-    throw fallbackError || clipboardApiError || new Error("Clipboard copy was rejected.");
+  if (legacyCopied) {
+    // Let a pending modern request settle quietly; the synchronous copy won.
+    if (clipboardPromise) clipboardPromise.catch(() => {});
+    return;
   }
+
+  if (clipboardPromise) {
+    try {
+      await clipboardPromise;
+      return;
+    } catch (error) {
+      console.warn("Clipboard API copy failed in the wallpaper WebView.", error);
+      legacyError = legacyError || error;
+    }
+  }
+
+  // Last legacy attempt using a contenteditable node and an explicit range.
+  const editable = document.createElement("div");
+  editable.textContent = content;
+  editable.contentEditable = "true";
+  editable.style.cssText = "position:fixed;left:1px;top:1px;width:2px;height:2px;opacity:0.01;z-index:2147483647;overflow:hidden;";
+  document.body.appendChild(editable);
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(editable);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editable.focus({ preventScroll: true });
+    const copied = document.execCommand("copy") === true;
+    selection.removeAllRanges();
+    if (copied) return;
+  } catch (error) {
+    legacyError = legacyError || error;
+  } finally {
+    editable.remove();
+  }
+
+  throw legacyError || new Error("Clipboard access is blocked by the wallpaper host.");
+}
+function showManualCopyDialog(content) {
+  // Lively's wallpaper WebView may deny OS clipboard access entirely.
+  // In that case keep the text visible and selected so the user can copy it
+  // with the normal Windows Ctrl+C shortcut instead of reporting a dead end.
+  document.getElementById("manualCopyFallbackOverlay")?.remove();
+
+  const overlay = document.createElement("div");
+  overlay.id = "manualCopyFallbackOverlay";
+  overlay.style.cssText = [
+    "position:fixed", "inset:0", "z-index:2147483646",
+    "display:flex", "align-items:center", "justify-content:center",
+    "padding:18px", "background:rgba(0,0,0,.78)",
+  ].join(";");
+
+  const panel = document.createElement("div");
+  panel.style.cssText = [
+    "width:min(680px,96%)", "max-height:85vh", "display:flex",
+    "flex-direction:column", "gap:10px", "padding:18px",
+    "border:1px solid rgba(255,255,255,.25)", "border-radius:14px",
+    "background:#20242b", "color:#fff", "box-shadow:0 12px 40px rgba(0,0,0,.5)",
+  ].join(";");
+
+  const title = document.createElement("strong");
+  title.textContent = "자동 복사가 차단되었습니다";
+  title.style.fontSize = "16px";
+
+  const help = document.createElement("div");
+  help.textContent = "아래 내용이 전체 선택되어 있습니다. Ctrl+C를 눌러 복사한 뒤 원하는 곳에 Ctrl+V로 붙여넣으세요.";
+  help.style.cssText = "font-size:13px;line-height:1.5;color:rgba(255,255,255,.82);";
+
+  const textarea = document.createElement("textarea");
+  textarea.value = String(content ?? "");
+  textarea.readOnly = true;
+  textarea.spellcheck = false;
+  textarea.style.cssText = [
+    "width:100%", "height:min(48vh,360px)", "box-sizing:border-box",
+    "resize:vertical", "padding:10px", "border-radius:8px",
+    "border:1px solid rgba(255,255,255,.25)", "background:#11151a",
+    "color:#fff", "font:13px/1.5 Consolas,monospace",
+  ].join(";");
+
+  const actions = document.createElement("div");
+  actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+
+  const selectButton = document.createElement("button");
+  selectButton.type = "button";
+  selectButton.textContent = "전체 선택";
+  selectButton.style.cssText = "padding:8px 14px;border:1px solid #8aa4c8;border-radius:8px;background:#34465e;color:#fff;cursor:pointer;";
+  selectButton.addEventListener("click", () => {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+  });
+
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.textContent = "닫기";
+  closeButton.style.cssText = "padding:8px 14px;border:1px solid rgba(255,255,255,.3);border-radius:8px;background:#454b55;color:#fff;cursor:pointer;";
+  closeButton.addEventListener("click", () => overlay.remove());
+
+  actions.append(selectButton, closeButton);
+  panel.append(title, help, textarea, actions);
+  overlay.appendChild(panel);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+  });
 }
 
 async function copyCategoryToClipboard(keys) {
@@ -11033,12 +11188,17 @@ async function copyCategoryToClipboard(keys) {
     return;
   }
 
+  const content = generateFormattedTextForKeys(keys);
+
+  // Keep the copy operation inside the wallpaper. Do not open a data: URL
+  // or an external browser window: Lively/Windows may route that link to the
+  // Microsoft Store instead of treating it as a page.
   try {
-    await writeTextToClipboard(generateFormattedTextForKeys(keys));
+    await writeTextToClipboard(content);
     showToast("정렬 및 그룹화된 내용이 클립보드에 복사되었습니다.");
   } catch (error) {
-    console.warn("Could not copy the selected Bible entries.", error);
-    showToast("클립보드 복사에 실패했습니다.");
+    console.warn("Wallpaper clipboard access was denied; showing the in-wallpaper copy panel.", error);
+    showManualCopyDialog(content);
   }
 }
 
@@ -11387,6 +11547,9 @@ async function runBibleVerseCycle(onImageChange) {
     fitLayoutText();
 
     let restoredOfflineSource = false;
+    // Track a failed saved offline-source restore for the startup notification.
+    // This must be local to the startup cycle so it is always defined.
+    let offlineRestoreFailed = false;
     const savedOfflineSource = (() => {
       try {
         return localStorage.getItem(OFFLINE_BIBLE_SOURCE_KEY) || "";
@@ -11420,6 +11583,7 @@ async function runBibleVerseCycle(onImageChange) {
           }
         }
       } catch (offlineRestoreError) {
+        offlineRestoreFailed = true;
         console.warn(
           "Saved offline Bible source could not be restored; trying data/embedded/EN_ESV.json.",
           offlineRestoreError,
